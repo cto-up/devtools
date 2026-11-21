@@ -615,8 +615,15 @@ cmd_ship() {
       printf '  %-6s %s\n' "$c" "$cerr"; continue
     fi
     keep_attached "$croot" "$cpath"
+    local generated=""
+    if [ "$name" = "platform-docs" ] && [ -f "$croot/docs-site/sites.json" ]; then
+      if ! generated="$(sync_docs_site "$croot")"; then
+        printf '  %-6s %s\n' "$c" "$generated"; generated=""
+      fi
+    fi
     # Path-limited, so a consumer's unrelated work in progress stays out of it.
-    if git -C "$croot" commit --quiet -m "Bump $name to $short: $msg" -- "$cpath" 2>/dev/null; then
+    # shellcheck disable=SC2086
+    if git -C "$croot" commit --quiet -m "Bump $name to $short: $msg" -- "$cpath" $generated 2>/dev/null; then
       printf '  %-6s bumped and committed\n' "$c"
       to_push="$to_push $c"
     else
@@ -637,6 +644,21 @@ cmd_ship() {
     done
   fi
   return 0
+}
+
+# A page added, moved or deleted in platform-docs needs its stub and nav entry in
+# every consumer with a docs site, or its pre-commit hook and CI reject the bump.
+# Prints the generated paths to commit with the pointer.
+sync_docs_site() {
+  local croot="$1"
+  if [ -n "$(git -C "$croot" status --porcelain -- docs-site 'mkdocs.*.yml')" ]; then
+    echo "docs site has uncommitted changes — run make docs-sync and commit it with the pointer yourself"; return 1
+  fi
+  if ! make -C "$croot" -s docs-sync >/dev/null 2>&1; then
+    echo "make docs-sync failed — run it and commit the docs site with the pointer yourself"; return 1
+  fi
+  git -C "$croot" add -A -- docs-site 'mkdocs.*.yml'
+  git -C "$croot" diff --cached --name-only -- docs-site 'mkdocs.*.yml'
 }
 
 # Push a consumer only when everything it would send is a library pointer move.
