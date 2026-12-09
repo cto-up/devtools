@@ -10,7 +10,7 @@
 #
 # Reads DATABASE_URL / DATABASE_USERNAME / DATABASE_PASSWORD the way the app
 # does: .env (exported by the Makefile), overridden by .env.local. Settings: MIGRATION_ENV (required), IT_DB (default <db>_it),
-# PG_CONTAINER (needed when the dev database is busy), IT_PKGS, IT_ENV_DSN + IT_ENV_TENANT + IT_TENANT_SUBDOMAIN (to hand the
+# PG_CONTAINER (needed when the dev database is busy or psql is not installed), IT_PKGS, IT_ENV_DSN + IT_ENV_TENANT + IT_TENANT_SUBDOMAIN (to hand the
 # integration tests a DSN and a tenant id). Local databases only.
 set -uo pipefail
 
@@ -31,6 +31,13 @@ case "$host" in 127.0.0.1*|localhost*) ;; *) echo "test-it: refusing, $host is n
 
 admin="postgres://$DATABASE_USERNAME:$DATABASE_PASSWORD@$host/postgres?sslmode=disable"
 dsn="postgres://$DATABASE_USERNAME:$DATABASE_PASSWORD@$host/$IT_DB?sslmode=disable"
+
+# No psql on the host: run it in the Postgres container, over its own socket,
+# since the host's address and port mean nothing in there.
+if ! command -v psql >/dev/null 2>&1; then
+  : "${PG_CONTAINER:?psql is not installed; set PG_CONTAINER, the dev Postgres container to run it in}"
+  psql() { local url=$1; shift; docker exec -i "$PG_CONTAINER" psql "${url/@$host\//@/}" "$@"; }
+fi
 
 exists=$(psql "$admin" -Atc "SELECT 1 FROM pg_database WHERE datname='$src'") || exit 1
 [ "$exists" = "1" ] || { echo "test-it: source database $src does not exist on $host (DATABASE_URL in .env / .env.local)"; exit 1; }
